@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { ALL_MOIS, CONTENT, LETTERS } from "../lib/content";
+import { computeScores, pctOf } from "../lib/scoring";
+import { RECOMMENDATIONS, levelFor } from "../lib/recommendations";
 import TopBar from "../components/TopBar";
+import RadarChart from "../components/RadarChart";
 
 function Intro() {
   return (
@@ -115,7 +118,9 @@ export default function Home() {
               <select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
                 <option value="">בחרו רשות...</option>
                 {projects.map((p) => (
-                  <option key={p.id} value={p.id}>{p.name}</option>
+                  <option key={p.id} value={p.id}>
+                    {p.name}{p.round && p.round !== "T0" ? ` (${p.round})` : ""}
+                  </option>
                 ))}
               </select>
             </div>
@@ -252,15 +257,39 @@ export default function Home() {
     );
   }
 
+  const { perPrinciple } = computeScores([{ answers }]);
+
   return (
     <div className="wrap">
-      <Header />
-      <div className="card" style={{ textAlign: "center" }}>
+      <TopBar />
+      <div className="card no-print" style={{ textAlign: "center" }}>
         <h2>תודה!</h2>
         <p className="muted">
-          תודה רבה על הזמן ועל השיתוף. התובנות שלכם הן הבסיס לתמונת המצב שתלווה את תהליך גיבוש
-          אסטרטגיית החינוך של הרשות. צוות הקרן יחזור אליכם עם סיכום הממצאים.
+          תודה רבה על הזמן ועל השיתוף. הנה סיכום קצר של התשובות שלכם — תוכלו להדפיס אותו או לשמור
+          כ-PDF. התובנות שלכם הן גם חלק מהבסיס לתמונת המצב הרשותית.
         </p>
+        <button className="btn secondary" onClick={() => window.print()}>הדפסה / שמירה כ-PDF</button>
+      </div>
+
+      <div className="card">
+        <h2>הסיכום האישי שלך</h2>
+        <div className="tiny" style={{ marginBottom: 8 }}>{name || "משיב/ה"}{role ? " · " + role : ""}</div>
+        <RadarChart perPrinciple={perPrinciple} />
+      </div>
+
+      <div className="card">
+        <h2>המלצות קצרות לפי עקרון</h2>
+        {CONTENT.principles.map((p) => {
+          const level = levelFor(perPrinciple[p.id]);
+          const pct = pctOf(perPrinciple[p.id]);
+          const rec = level ? RECOMMENDATIONS[p.id][level].personal : null;
+          return (
+            <div className="rec-card" key={p.id}>
+              <h4>{p.name} {pct !== null && <span className="tiny">({pct}%)</span>}</h4>
+              <div>{rec || "לא ניתן היה לחשב המלצה עבור עקרון זה."}</div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

@@ -1,15 +1,23 @@
 import { useEffect, useState } from "react";
 import { CONTENT, ALL_MOIS } from "../../lib/content";
 import { isAdminRequest } from "../../lib/auth";
+import { computeScores, pctOf } from "../../lib/scoring";
 import TopBar from "../../components/TopBar";
+import RadarChart from "../../components/RadarChart";
+import PrincipleScoreBars from "../../components/PrincipleScoreBars";
 
 const COMPARE_COLORS = [
   "#185FA5", "#0F6E56", "#854F0B", "#993C1D",
   "#A32D2D", "#0C447C", "#6B21A8", "#B45309",
 ];
 
-function pctOf(avg) {
-  return avg === null || avg === undefined ? null : Math.round(((avg - 1) / 3) * 100);
+function roundSuffix(round) {
+  return round && round !== "T0" ? ` (${round})` : "";
+}
+
+function RoundTag({ round }) {
+  if (!round || round === "T0") return null;
+  return <span className="round-tag">{round}</span>;
 }
 
 export async function getServerSideProps({ req }) {
@@ -17,84 +25,6 @@ export async function getServerSideProps({ req }) {
     return { redirect: { destination: "/admin/login", permanent: false } };
   }
   return { props: {} };
-}
-
-function computeScores(responses) {
-  const perMoi = {};
-  ALL_MOIS.forEach((m) => {
-    const vals = responses.map((r) => r.answers[m.id]).filter((v) => v && v.score).map((v) => v.score);
-    perMoi[m.id] = {
-      values: vals,
-      avg: vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null,
-      divergent: vals.length > 1 && Math.max(...vals) - Math.min(...vals) > 1,
-    };
-  });
-  const perPrinciple = {};
-  CONTENT.principles.forEach((p) => {
-    const moiAvgs = p.mois.map((m) => perMoi[m.id].avg).filter((v) => v !== null);
-    perPrinciple[p.id] = moiAvgs.length ? moiAvgs.reduce((a, b) => a + b, 0) / moiAvgs.length : null;
-  });
-  return { perMoi, perPrinciple };
-}
-
-function RadarChart({ perPrinciple }) {
-  const cx = 140, cy = 140, R = 105;
-  const n = CONTENT.principles.length;
-  const pts = CONTENT.principles.map((p, i) => {
-    const val = perPrinciple[p.id];
-    const pct = val === null ? 0 : (val - 1) / 3;
-    const angle = -Math.PI / 2 + i * ((2 * Math.PI) / n);
-    const r = R * pct;
-    return {
-      x: cx + r * Math.cos(angle),
-      y: cy + r * Math.sin(angle),
-      labelX: cx + (R + 34) * Math.cos(angle),
-      labelY: cy + (R + 34) * Math.sin(angle),
-      name: p.name,
-      val,
-    };
-  });
-  const ringPts = (frac) =>
-    CONTENT.principles
-      .map((p, i) => {
-        const angle = -Math.PI / 2 + i * ((2 * Math.PI) / n);
-        return `${cx + R * frac * Math.cos(angle)},${cy + R * frac * Math.sin(angle)}`;
-      })
-      .join(" ");
-  const dataPoly = pts.map((p) => `${p.x},${p.y}`).join(" ");
-
-  return (
-    <svg viewBox="0 0 280 320" width="100%" height="300" style={{ maxWidth: 340, display: "block", margin: "0 auto" }}>
-      {[0.33, 0.66, 1].map((f) => (
-        <polygon key={f} points={ringPts(f)} fill="none" stroke="#e4e1d8" strokeWidth="1" />
-      ))}
-      {CONTENT.principles.map((p, i) => {
-        const angle = -Math.PI / 2 + i * ((2 * Math.PI) / n);
-        return (
-          <line
-            key={p.id}
-            x1={cx} y1={cy}
-            x2={cx + R * Math.cos(angle)} y2={cy + R * Math.sin(angle)}
-            stroke="#e4e1d8" strokeWidth="1"
-          />
-        );
-      })}
-      <polygon points={dataPoly} fill="#185FA5" fillOpacity="0.18" stroke="#185FA5" strokeWidth="2" />
-      {pts.map((p, i) => (
-        <circle key={i} cx={p.x} cy={p.y} r="3.5" fill="#185FA5" />
-      ))}
-      {pts.map((p, i) => (
-        <g key={i}>
-          <text x={p.labelX} y={p.labelY} fontSize="11" textAnchor="middle" fill="#5f5e5a">
-            {p.name.length > 16 ? p.name.slice(0, 15) + "…" : p.name}
-          </text>
-          <text x={p.labelX} y={p.labelY + 13} fontSize="11" textAnchor="middle" fill="#185FA5" fontWeight="600">
-            {p.val === null ? "—" : Math.round(((p.val - 1) / 3) * 100) + "%"}
-          </text>
-        </g>
-      ))}
-    </svg>
-  );
 }
 
 function ComparisonRadar({ series }) {
@@ -155,6 +85,7 @@ export default function AdminDashboard() {
   const [error, setError] = useState("");
   const [allResponses, setAllResponses] = useState({});
   const [compareIds, setCompareIds] = useState([]);
+  const [backingUp, setBackingUp] = useState(false);
 
   function loadProjects() {
     fetch("/api/projects")
@@ -218,9 +149,60 @@ export default function AdminDashboard() {
     loadProjects();
   }
 
+  function roundsForCity(rootId) {
+    return projects.filter((p) => p.id === rootId || p.parent_project_id === rootId).map((p) => p.round);
+  }
+
+  function nextAvailableRound(rootId) {
+    const used = roundsForCity(rootId);
+    if (!used.includes("T1")) return "T1";
+    if (!used.includes("T2")) return "T2";
+    return null;
+  }
+
+  async function handleAddRound(project) {
+    const rootId = project.parent_project_id || project.id;
+    const round = nextAvailableRound(rootId);
+    if (!round) return;
+    setError("");
+    const res = await fetch("/api/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: project.name, round, parentProjectId: rootId }),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      setError(body.error || "שגיאה בהוספת סבב סקר");
+      return;
+    }
+    loadProjects();
+  }
+
   async function handleLogout() {
     await fetch("/api/admin/logout", { method: "POST" });
     window.location.href = "/admin/login";
+  }
+
+  async function handleBackup() {
+    setBackingUp(true);
+    try {
+      const res = await fetch("/api/admin/backup");
+      if (!res.ok) throw new Error("שגיאה בהורדת הגיבוי");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `taib-compass-backup-${new Date().toISOString().slice(0, 10)}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      loadProjects();
+    } catch (e) {
+      setError(e.message || "שגיאה בהורדת הגיבוי");
+    } finally {
+      setBackingUp(false);
+    }
   }
 
   const selectedProject = projects.find((p) => p.id === selected);
@@ -236,7 +218,7 @@ export default function AdminDashboard() {
     const overall = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
     return {
       id: pid,
-      name: proj ? proj.name : "",
+      name: proj ? proj.name + roundSuffix(proj.round) : "",
       color: COMPARE_COLORS[idx % COMPARE_COLORS.length],
       perPrinciple,
       overallPct: pctOf(overall),
@@ -250,14 +232,41 @@ export default function AdminDashboard() {
       .map(([mid, a]) => ({ mid, text: a.text, who: r.respondent_name + (r.respondent_role ? " · " + r.respondent_role : "") }))
   );
 
+  const MS_30_DAYS = 30 * 24 * 60 * 60 * 1000;
+  const needsBackup = projects.filter((p) => {
+    if (p.response_count === 0) return false;
+    if (p.since_backup_count >= 15) return true;
+    if (!p.last_backup_at) return true;
+    return Date.now() - new Date(p.last_backup_at).getTime() > MS_30_DAYS;
+  });
+
   return (
     <div className="wrap">
       <TopBar subtitle="לוח בקרה למנהל">
         <button className="btn ghost" onClick={handleLogout}>התנתקות</button>
       </TopBar>
 
+      {needsBackup.length > 0 && (
+        <div className="banner no-print">
+          <div>
+            כדאי לגבות את הנתונים: {needsBackup.map((p) => p.name).join(", ")} — עברו יותר מ-30 יום או
+            נאספו 15+ תשובות מהגיבוי האחרון.
+          </div>
+          <button className="btn secondary" onClick={handleBackup} disabled={backingUp}>
+            {backingUp ? "מגבה..." : "גיבוי עכשיו"}
+          </button>
+        </div>
+      )}
+
       <div className="card">
-        <h2>הוספת רשות מקומית</h2>
+        <div className="row between">
+          <h2>הוספת רשות מקומית</h2>
+          {projects.some((p) => p.response_count > 0) && (
+            <button className="btn ghost no-print" onClick={handleBackup} disabled={backingUp}>
+              {backingUp ? "מגבה..." : "גיבוי נתונים (ZIP)"}
+            </button>
+          )}
+        </div>
         <form className="row" onSubmit={handleAddProject}>
           <input
             type="text"
@@ -275,15 +284,26 @@ export default function AdminDashboard() {
           ) : projects.length === 0 ? (
             <div className="tiny">עדיין לא נוספו רשויות.</div>
           ) : (
-            projects.map((p) => (
-              <div className="proj-item" key={p.id}>
-                <div>
-                  <div className="proj-name">{p.name}</div>
-                  <div className="tiny">{p.response_count} משיבים</div>
+            projects.map((p) => {
+              const rootId = p.parent_project_id || p.id;
+              const next = nextAvailableRound(rootId);
+              return (
+                <div className="proj-item" key={p.id}>
+                  <div>
+                    <div className="proj-name">{p.name}<RoundTag round={p.round} /></div>
+                    <div className="tiny">{p.response_count} משיבים</div>
+                  </div>
+                  <div className="row">
+                    {next && (
+                      <button className="btn ghost no-print" onClick={() => handleAddRound(p)}>
+                        + סקר המשך ({next})
+                      </button>
+                    )}
+                    <button className="btn secondary" onClick={() => setSelected(p.id)}>דוח בסיס</button>
+                  </div>
                 </div>
-                <button className="btn secondary" onClick={() => setSelected(p.id)}>דוח בסיס</button>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </div>
@@ -302,7 +322,7 @@ export default function AdminDashboard() {
                   checked={compareIds.includes(p.id)}
                   onChange={() => toggleCompare(p.id)}
                 />
-                {p.name} <span className="tiny">({p.response_count})</span>
+                {p.name}{roundSuffix(p.round)} <span className="tiny">({p.response_count})</span>
               </label>
             ))}
           </div>
@@ -362,29 +382,26 @@ export default function AdminDashboard() {
 
       {selected != null && selectedProject && (
         <div className="card">
-          <h2>דוח בסיס: {selectedProject.name}</h2>
+          <div className="row between" style={{ alignItems: "flex-start" }}>
+            <h2>דוח בסיס: {selectedProject.name}{roundSuffix(selectedProject.round)}</h2>
+            {responses.length > 0 && (
+              <a
+                className="btn secondary"
+                href={`/admin/report/${selected}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                תקציר מנהלים
+              </a>
+            )}
+          </div>
           {responses.length === 0 ? (
             <div className="empty">אין עדיין תשובות לרשות זו.</div>
           ) : (
             <>
               <div className="tiny" style={{ marginBottom: 8 }}>מבוסס על {responses.length} משיבים</div>
               <RadarChart perPrinciple={sc.perPrinciple} />
-              {CONTENT.principles.map((pr) => (
-                <div key={pr.id}>
-                  <h3 style={{ marginTop: 18 }}>{pr.name}</h3>
-                  {pr.mois.map((m) => {
-                    const d = sc.perMoi[m.id];
-                    const pct = d.avg === null ? 0 : Math.round(((d.avg - 1) / 3) * 100);
-                    return (
-                      <div className="bar-row" key={m.id}>
-                        <div>{m.name} {d.divergent && <span className="divergence">חילוקי דעות</span>}</div>
-                        <div className="bar-outer"><div className="bar-inner" style={{ width: `${pct}%` }} /></div>
-                        <div>{d.avg === null ? "—" : pct + "%"}</div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
+              <PrincipleScoreBars perMoi={sc.perMoi} />
               <h3 style={{ marginTop: 20 }}>הערות ודוגמאות חופשיות</h3>
               {notes.length === 0 ? (
                 <div className="tiny">אין הערות חופשיות עדיין.</div>
