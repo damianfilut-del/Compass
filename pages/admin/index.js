@@ -5,6 +5,9 @@ import { computeScores, pctOf } from "../../lib/scoring";
 import TopBar from "../../components/TopBar";
 import RadarChart from "../../components/RadarChart";
 import PrincipleScoreBars from "../../components/PrincipleScoreBars";
+import {
+  isFolderBackupSupported, getBackupFolder, chooseBackupFolder, ensureWritable, writeToFolder,
+} from "../../lib/backupFolder";
 
 const COMPARE_COLORS = [
   "#185FA5", "#0F6E56", "#854F0B", "#993C1D",
@@ -86,6 +89,23 @@ export default function AdminDashboard() {
   const [allResponses, setAllResponses] = useState({});
   const [compareIds, setCompareIds] = useState([]);
   const [backingUp, setBackingUp] = useState(false);
+  const [folderSupported, setFolderSupported] = useState(false);
+  const [backupDir, setBackupDir] = useState(null);
+  const [backupNote, setBackupNote] = useState("");
+
+  useEffect(() => {
+    setFolderSupported(isFolderBackupSupported());
+    getBackupFolder().then(setBackupDir);
+  }, []);
+
+  async function handleChooseFolder() {
+    try {
+      setBackupDir(await chooseBackupFolder());
+      setBackupNote("");
+    } catch (e) {
+      if (e.name !== "AbortError") setError("לא ניתן לחבר את התיקייה");
+    }
+  }
 
   function loadProjects() {
     fetch("/api/projects")
@@ -185,18 +205,28 @@ export default function AdminDashboard() {
 
   async function handleBackup() {
     setBackingUp(true);
+    setBackupNote("");
     try {
+      // Ask for folder access first, while we are still inside the click.
+      const dir = backupDir && (await ensureWritable(backupDir).catch(() => false)) ? backupDir : null;
       const res = await fetch("/api/admin/backup");
       if (!res.ok) throw new Error("שגיאה בהורדת הגיבוי");
       const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `taib-compass-backup-${new Date().toISOString().slice(0, 10)}.zip`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      const stamp = new Date().toISOString().slice(0, 16).replace("T", "_").replace(":", "-");
+      const filename = `taib-compass-backup-${stamp}.zip`;
+      if (dir) {
+        await writeToFolder(dir, filename, blob);
+        setBackupNote(`הגיבוי נשמר בתיקייה "${dir.name}": ${filename}`);
+      } else {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      }
       loadProjects();
     } catch (e) {
       setError(e.message || "שגיאה בהורדת הגיבוי");
@@ -277,6 +307,22 @@ export default function AdminDashboard() {
           />
           <button className="btn" type="submit">הוספת רשות</button>
         </form>
+        {folderSupported && (
+          <div className="row tiny no-print" style={{ marginTop: 8 }}>
+            {backupDir ? (
+              <>
+                <span>תיקיית גיבוי: <b>{backupDir.name}</b></span>
+                <button className="btn ghost" onClick={handleChooseFolder}>החלפת תיקייה</button>
+              </>
+            ) : (
+              <>
+                <span>הגיבוי יורד לתיקיית ההורדות.</span>
+                <button className="btn ghost" onClick={handleChooseFolder}>חיבור תיקיית גיבוי</button>
+              </>
+            )}
+          </div>
+        )}
+        {backupNote && <div className="tiny" style={{ marginTop: 6 }}>{backupNote}</div>}
         {error && <div className="error-box" style={{ marginTop: 10 }}>{error}</div>}
         <div className="proj-list">
           {loading ? (
