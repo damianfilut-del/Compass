@@ -185,7 +185,12 @@ export default function Home() {
           <div className="progress-inner" style={{ width: `${Math.round((step / ALL_MOIS.length) * 100)}%` }} />
         </div>
         <div className="tiny" style={{ marginBottom: 10 }}>
-          שאלה {step + 1} מתוך {ALL_MOIS.length} · עקרון {pr.id}: {pr.name}
+          שאלה {step + 1} מתוך {ALL_MOIS.length}
+        </div>
+        <div className="principle-box">
+          <div className="principle-label">עקרון {pr.id} מתוך {CONTENT.principles.length}</div>
+          <h3>{pr.name}</h3>
+          <p>{pr.what}</p>
         </div>
         <div className="card">
           <h2 className="q-title">{m.title}</h2>
