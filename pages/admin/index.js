@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { CONTENT, ALL_MOIS } from "../../lib/content";
+import { CONTENT, ALL_MOIS, levelLabel } from "../../lib/content";
 import { isAdminRequest } from "../../lib/auth";
-import { computeScores, pctOf } from "../../lib/scoring";
+import { computeScores, overallAvg } from "../../lib/scoring";
 import TopBar from "../../components/TopBar";
 import RadarChart from "../../components/RadarChart";
 import PrincipleScoreBars from "../../components/PrincipleScoreBars";
@@ -235,6 +235,28 @@ export default function AdminDashboard() {
     }
   }
 
+  async function handleResetResponses() {
+    const typed = window.prompt(
+      "פעולה זו מוחקת לצמיתות את כל התשובות של כל הרשויות (הרשויות עצמן נשארות). מומלץ לגבות קודם.\nכדי לאשר, הקלידו: מחיקה"
+    );
+    if (typed !== "מחיקה") return;
+    setError("");
+    const res = await fetch("/api/admin/reset-responses", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirm: "מחיקה" }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setError(body.error || "שגיאה במחיקת התשובות");
+      return;
+    }
+    setBackupNote(`נמחקו ${body.deleted} תשובות.`);
+    setSelected(null);
+    setResponses([]);
+    loadProjects();
+  }
+
   const selectedProject = projects.find((p) => p.id === selected);
   const sc = selected != null ? computeScores(responses) : null;
 
@@ -242,16 +264,12 @@ export default function AdminDashboard() {
     const proj = projects.find((p) => p.id === pid);
     const resp = allResponses[pid] || [];
     const { perPrinciple } = computeScores(resp);
-    const vals = CONTENT.principles
-      .map((p) => perPrinciple[p.id])
-      .filter((v) => v !== null && v !== undefined);
-    const overall = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
     return {
       id: pid,
       name: proj ? proj.name + roundSuffix(proj.round) : "",
       color: COMPARE_COLORS[idx % COMPARE_COLORS.length],
       perPrinciple,
-      overallPct: pctOf(overall),
+      overall: overallAvg(perPrinciple),
       count: resp.length,
     };
   });
@@ -323,6 +341,11 @@ export default function AdminDashboard() {
           </div>
         )}
         {backupNote && <div className="tiny" style={{ marginTop: 6 }}>{backupNote}</div>}
+        {projects.some((p) => p.response_count > 0) && (
+          <div className="row no-print" style={{ marginTop: 8 }}>
+            <button className="btn danger" onClick={handleResetResponses}>מחיקת כל התשובות</button>
+          </div>
+        )}
         {error && <div className="error-box" style={{ marginTop: 10 }}>{error}</div>}
         <div className="proj-list">
           {loading ? (
@@ -358,7 +381,8 @@ export default function AdminDashboard() {
         <div className="card">
           <h2>השוואה בין רשויות</h2>
           <p className="tiny" style={{ marginBottom: 12 }}>
-            בחרו אילו רשויות להשוות. ההשוואה מבוססת על ממוצעי הציונים לכל עקרון (באחוזים).
+            בחרו אילו רשויות להשוות. לכל עקרון מוצגת רמת הבשלות הממוצעת (1 ראשוני · 2 מתפתח · 3 מבוסס · 4 מוביל).
+            תשובות ״אין לי מספיק מידע״ לא נכללות בממוצע.
           </p>
           <div className="cmp-select">
             {projects.map((p) => (
@@ -400,16 +424,15 @@ export default function AdminDashboard() {
                     {CONTENT.principles.map((p, i) => (
                       <tr key={p.id}>
                         <td>{i + 1}. {p.name}</td>
-                        {compareSeries.map((s) => {
-                          const v = pctOf(s.perPrinciple[p.id]);
-                          return <td key={s.id}>{v === null ? "—" : v + "%"}</td>;
-                        })}
+                        {compareSeries.map((s) => (
+                          <td key={s.id}>{levelLabel(s.perPrinciple[p.id])}</td>
+                        ))}
                       </tr>
                     ))}
                     <tr className="cmp-total">
                       <td>ממוצע כללי</td>
                       {compareSeries.map((s) => (
-                        <td key={s.id}>{s.overallPct === null ? "—" : s.overallPct + "%"}</td>
+                        <td key={s.id}>{levelLabel(s.overall)}</td>
                       ))}
                     </tr>
                     <tr>
@@ -447,17 +470,18 @@ export default function AdminDashboard() {
             <>
               <div className="tiny" style={{ marginBottom: 8 }}>מבוסס על {responses.length} משיבים</div>
               <RadarChart perPrinciple={sc.perPrinciple} />
-              <PrincipleScoreBars perMoi={sc.perMoi} />
-              <h3 style={{ marginTop: 20 }}>הערות ודוגמאות חופשיות</h3>
+              <div className="tiny" style={{ textAlign: "center" }}>ממוצע כללי: {levelLabel(overallAvg(sc.perPrinciple))}</div>
+              <PrincipleScoreBars perMoi={sc.perMoi} perPrinciple={sc.perPrinciple} />
+              <h3 style={{ marginTop: 20 }}>דוגמאות מהשנה האחרונה</h3>
               {notes.length === 0 ? (
-                <div className="tiny">אין הערות חופשיות עדיין.</div>
+                <div className="tiny">לא נוספו דוגמאות עדיין.</div>
               ) : (
                 notes.map((n, i) => {
                   const moi = ALL_MOIS.find((m) => m.id === n.mid);
                   return (
                     <div className="quote" key={i}>
                       {n.text}
-                      <div className="who">{moi ? moi.name : ""} — {n.who}</div>
+                      <div className="who">{moi ? moi.title : ""} · {n.who}</div>
                     </div>
                   );
                 })

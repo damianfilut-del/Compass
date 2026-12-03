@@ -12,14 +12,14 @@ function csvEscape(value) {
 function toCsv(responses) {
   const header = ["response_id", "respondent_name", "respondent_role", "created_at"];
   ALL_MOIS.forEach((m) => {
-    header.push(`${m.id}_score`, `${m.id}_text`);
+    header.push(`${m.id}_score`, `${m.id}_dont_know`, `${m.id}_example`);
   });
   const lines = [header.map(csvEscape).join(",")];
   responses.forEach((r) => {
     const row = [r.id, r.respondent_name, r.respondent_role, r.created_at];
     ALL_MOIS.forEach((m) => {
       const a = r.answers[m.id];
-      row.push(a && a.score != null ? a.score : "", a && a.text ? a.text : "");
+      row.push(a && a.score != null ? a.score : "", a && a.dontKnow ? 1 : "", a && a.text ? a.text : "");
     });
     lines.push(row.map(csvEscape).join(","));
   });
