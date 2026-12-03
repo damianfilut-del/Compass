@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { ALL_MOIS, CONTENT, LETTERS } from "../lib/content";
-import { computeScores, pctOf } from "../lib/scoring";
-import { RECOMMENDATIONS, levelFor } from "../lib/recommendations";
+import { ALL_MOIS, CONTENT, QUESTION, LEVEL_NAMES, levelLabel } from "../lib/content";
+import { computeScores, overallAvg } from "../lib/scoring";
 import TopBar from "../components/TopBar";
 import RadarChart from "../components/RadarChart";
+import PrincipleReport from "../components/PrincipleReport";
 
 function Intro() {
   return (
@@ -40,13 +40,16 @@ function IntroStep({ onNext, onBack }) {
     <div className="card">
       <h2>איך עובד השאלון הזה?</h2>
       <p className="muted">
-        בכל שאלה נתאר קודם מצב אמיתי — סיפור קצר שממחיש איך עקרון או מנגנון מסוים בא (או לא בא) לידי
-        ביטוי בחיי היום-יום. לאחר מכן נציג את המושג המחקרי שעומד מאחורי הסיפור, ונבקש מכם לבחור את
-        התיאור הקרוב ביותר למציאות ברשות שלכם.
+        השאלון בנוי משישה עקרונות, ובכל עקרון שלוש שאלות. כל שאלה מתארת מצב קצר מהחיים ברשות, ואתם
+        בוחרים מבין ארבע רמות את מה שהיה קורה אצלכם במצב כזה, היום.
       </p>
       <p className="muted">
-        אחרי שתבחרו תשובה, נציג לכם דוגמאות אמיתיות מרשויות אחרות בעולם שהתמודדו עם אותו נושא — כך
-        שהשאלון הוא גם הזדמנות ללמוד איך אחרים פתרו בעיות דומות.
+        אין תשובה נכונה. המטרה היא תמונת מצב כנה של הרשות, לא ציון. אם אין לכם מספיק מידע על נושא
+        מסוים, בחרו ״אין לי מספיק מידע כדי לענות״. אם יש לכם דוגמה מהשנה האחרונה, נשמח שתוסיפו אותה.
+      </p>
+      <p className="muted">
+        אחרי כל תשובה תראו איך פעלו רשויות אחרות בארץ ובעולם. בסוף תקבלו סיכום אישי עם רמת הבשלות בכל
+        עקרון ושאלות למחשבה.
       </p>
       <div className="row between">
         <button className="btn ghost" onClick={onBack}>חזרה</button>
@@ -59,12 +62,12 @@ function IntroStep({ onNext, onBack }) {
 export default function Home() {
   const [projects, setProjects] = useState([]);
   const [loadingProjects, setLoadingProjects] = useState(true);
-  const [step, setStep] = useState(-3); // -3 select project, -2 intake, -1 intro, 0..14 questions, 15 thank you
+  // -3 select project, -2 intake, -1 intro, 0..N-1 questions, N personal report
+  const [step, setStep] = useState(-3);
   const [projectId, setProjectId] = useState("");
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
   const [answers, setAnswers] = useState({});
-  const [revealed, setRevealed] = useState({});
   const [submitError, setSubmitError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -75,6 +78,10 @@ export default function Home() {
       .catch(() => setProjects([]))
       .finally(() => setLoadingProjects(false));
   }, []);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") window.scrollTo(0, 0);
+  }, [step]);
 
   async function handleFinalSubmit() {
     setSubmitting(true);
@@ -167,7 +174,9 @@ export default function Home() {
     const m = ALL_MOIS[step];
     const pr = CONTENT.principles.find((p) => p.id === m.principleId);
     const current = answers[m.id] || {};
-    const isRevealed = !!revealed[m.id];
+    const answered = !!current.score || !!current.dontKnow;
+    const isLast = step === ALL_MOIS.length - 1;
+    const setAnswer = (patch) => setAnswers({ ...answers, [m.id]: { score: null, dontKnow: false, text: "", ...current, ...patch } });
 
     return (
       <div className="wrap">
@@ -179,85 +188,64 @@ export default function Home() {
           שאלה {step + 1} מתוך {ALL_MOIS.length} · עקרון {pr.id}: {pr.name}
         </div>
         <div className="card">
+          <h2 className="q-title">{m.title}</h2>
           <div className="vignette">{m.vignette}</div>
-          <div className="term-box">המושג המחקרי: {m.name}</div>
-          <p style={{ fontWeight: 600, margin: "6px 0 12px" }}>{m.question}</p>
+          <p style={{ fontWeight: 600, margin: "6px 0 12px" }}>{QUESTION}</p>
           {m.options.map((opt, i) => {
             const score = i + 1;
-            const isSelected = current.score === score;
             return (
               <div
                 key={i}
-                className={"option-card" + (isSelected ? " selected" : "") + (isRevealed ? " locked" : "")}
-                onClick={() => {
-                  if (isRevealed) return;
-                  setAnswers({ ...answers, [m.id]: { score, text: current.text || "" } });
-                }}
+                className={"option-card" + (current.score === score ? " selected" : "")}
+                onClick={() => setAnswer({ score, dontKnow: false })}
               >
-                <div className="opt-row">
-                  <span className="option-letter">{LETTERS[i]}</span>
-                  <span>{opt}</span>
-                </div>
+                <span className="option-level">רמה {score} · {LEVEL_NAMES[i]}</span>
+                {opt}
               </div>
             );
           })}
+          <div
+            className={"option-card dontknow" + (current.dontKnow ? " selected" : "")}
+            onClick={() => setAnswer({ score: null, dontKnow: true })}
+          >
+            אין לי מספיק מידע כדי לענות
+          </div>
 
-          {!isRevealed ? (
-            <div className="steps-nav">
-              <button className="btn ghost" onClick={() => setStep(step === 0 ? -1 : step - 1)}>הקודם</button>
-              <button
-                className="btn"
-                disabled={!current.score}
-                onClick={() => setRevealed({ ...revealed, [m.id]: true })}
-              >
-                הצג דוגמאות מהמחקר
-              </button>
+          <div className="field" style={{ marginTop: 14 }}>
+            <label>דוגמה מהשנה האחרונה (רשות): מקרה, החלטה או תוכנית שממחישים את התשובה</label>
+            <textarea value={current.text || ""} onChange={(e) => setAnswer({ text: e.target.value })} />
+          </div>
+
+          {answered && m.practices.length > 0 && (
+            <div className="learn-panel">
+              <h4>כך פעלו רשויות אחרות</h4>
+              {m.practices.map((p, i) => (
+                <div className="practice" key={i}>
+                  <div className="city">{p.city}</div>
+                  <p>{p.text}</p>
+                </div>
+              ))}
             </div>
-          ) : (
-            <>
-              <div className="learn-panel">
-                <h4>כך פעלו רשויות אחרות בעולם</h4>
-                {m.practices.map((pr2, i) => (
-                  <div className="practice" key={i}>
-                    <div className="city">{pr2.city}</div>
-                    <p>{pr2.text}</p>
-                  </div>
-                ))}
-              </div>
-              <div className="field">
-                <label>רוצים להוסיף הסבר, דוגמה או סיפור קצר מהרשות שלכם? (רשות)</label>
-                <textarea
-                  value={current.text || ""}
-                  onChange={(e) =>
-                    setAnswers({ ...answers, [m.id]: { score: current.score, text: e.target.value } })
-                  }
-                />
-              </div>
-              {submitError && <div className="error-box">{submitError}</div>}
-              <div className="steps-nav">
-                <button className="btn ghost" onClick={() => setStep(step === 0 ? -1 : step - 1)}>הקודם</button>
-                <button
-                  className="btn"
-                  disabled={submitting}
-                  onClick={() => {
-                    if (step === ALL_MOIS.length - 1) {
-                      handleFinalSubmit();
-                    } else {
-                      setStep(step + 1);
-                    }
-                  }}
-                >
-                  {submitting ? "שולח..." : step === ALL_MOIS.length - 1 ? "סיום" : "לשאלה הבאה"}
-                </button>
-              </div>
-            </>
           )}
+
+          {submitError && <div className="error-box">{submitError}</div>}
+          <div className="steps-nav">
+            <button className="btn ghost" onClick={() => setStep(step === 0 ? -1 : step - 1)}>הקודם</button>
+            <button
+              className="btn"
+              disabled={!answered || submitting}
+              onClick={() => (isLast ? handleFinalSubmit() : setStep(step + 1))}
+            >
+              {submitting ? "שולח..." : isLast ? "סיום ושליחה" : "לשאלה הבאה"}
+            </button>
+          </div>
         </div>
       </div>
     );
   }
 
-  const { perPrinciple } = computeScores([{ answers }]);
+  const { perMoi, perPrinciple } = computeScores([{ answers }]);
+  const overall = overallAvg(perPrinciple);
 
   return (
     <div className="wrap">
@@ -265,31 +253,26 @@ export default function Home() {
       <div className="card no-print" style={{ textAlign: "center" }}>
         <h2>תודה!</h2>
         <p className="muted">
-          תודה רבה על הזמן ועל השיתוף. הנה סיכום קצר של התשובות שלכם — תוכלו להדפיס אותו או לשמור
-          כ-PDF. התובנות שלכם הן גם חלק מהבסיס לתמונת המצב הרשותית.
+          תודה רבה על הזמן ועל השיתוף. התשובות שלך הן חלק מתמונת המצב של הרשות. כאן למטה הסיכום האישי
+          שלך, ואפשר להדפיס אותו או לשמור כ-PDF.
         </p>
         <button className="btn secondary" onClick={() => window.print()}>הדפסה / שמירה כ-PDF</button>
       </div>
 
       <div className="card">
-        <h2>הסיכום האישי שלך</h2>
-        <div className="tiny" style={{ marginBottom: 8 }}>{name || "משיב/ה"}{role ? " · " + role : ""}</div>
+        <h2>הסיכום האישי שלך: רמת הבשלות לפי עקרון</h2>
+        <div className="tiny" style={{ marginBottom: 8 }}>
+          {name || "משיב/ה"}{role ? " · " + role : ""} · ממוצע כללי: {levelLabel(overall)}
+        </div>
         <RadarChart perPrinciple={perPrinciple} />
+        <p className="tiny" style={{ textAlign: "center" }}>
+          הסולם: 1 ראשוני · 2 מתפתח · 3 מבוסס · 4 מוביל. זו תמונת המצב לפי התשובות שלך בלבד.
+        </p>
       </div>
 
       <div className="card">
-        <h2>המלצות קצרות לפי עקרון</h2>
-        {CONTENT.principles.map((p) => {
-          const level = levelFor(perPrinciple[p.id]);
-          const pct = pctOf(perPrinciple[p.id]);
-          const rec = level ? RECOMMENDATIONS[p.id][level].personal : null;
-          return (
-            <div className="rec-card" key={p.id}>
-              <h4>{p.name} {pct !== null && <span className="tiny">({pct}%)</span>}</h4>
-              <div>{rec || "לא ניתן היה לחשב המלצה עבור עקרון זה."}</div>
-            </div>
-          );
-        })}
+        <h2>מה עולה מהתשובות, ומה כדאי לחשוב עליו</h2>
+        <PrincipleReport perPrinciple={perPrinciple} perMoi={perMoi} audience="personal" />
       </div>
     </div>
   );
