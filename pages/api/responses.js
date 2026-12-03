@@ -15,23 +15,31 @@ export default async function handler(req, res) {
       return;
     }
     const validIds = new Set(ALL_MOIS.map((m) => m.id));
+    const clean = {};
     for (const key of Object.keys(answers)) {
       if (!validIds.has(key)) {
         res.status(400).json({ error: "Unknown question id: " + key });
         return;
       }
       const a = answers[key];
-      if (!a || typeof a.score !== "number" || a.score < 1 || a.score > 4) {
+      const hasScore = a && typeof a.score === "number" && a.score >= 1 && a.score <= 4;
+      const dontKnow = !!(a && a.dontKnow);
+      if (!hasScore && !dontKnow) {
         res.status(400).json({ error: "Invalid answer for " + key });
         return;
       }
+      clean[key] = {
+        score: hasScore ? a.score : null,
+        dontKnow: !hasScore && dontKnow,
+        text: String(a.text || "").slice(0, 2000),
+      };
     }
     try {
       const saved = await submitResponse({
         projectId: Number(projectId),
         name: String(name || "").slice(0, 200),
         role: String(role || "").slice(0, 200),
-        answers,
+        answers: clean,
       });
       res.status(201).json({ id: saved.id });
     } catch (err) {
