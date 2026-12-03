@@ -200,7 +200,7 @@ export default function Home() {
           <div className="progress-inner" style={{ width: `${Math.round((step / pages.length) * 100)}%` }} />
         </div>
         <div className="tiny" style={{ marginBottom: 10 }}>
-          עמוד {step + 1} מתוך {pages.length} · בכל שאלה בחרו מה היה קורה אצלכם, היום
+          עמוד {step + 1} מתוך {pages.length} · בכל שאלה בחרו את התיאור הקרוב ביותר למצב אצלכם היום
         </div>
 
         {pagePrinciples.map((pr) => {
