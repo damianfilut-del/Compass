@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/router";
-import { CONTENT, LEVEL_NAMES, levelLabel } from "../lib/content";
+import { CONTENT, QUESTION, LEVEL_NAMES, levelLabel } from "../lib/content";
 import { computeScores, overallAvg } from "../lib/scoring";
 import TopBar from "../components/TopBar";
 import RadarChart from "../components/RadarChart";
@@ -41,8 +41,8 @@ function IntroStep({ onNext, onBack }) {
     <div className="card">
       <h2>איך עובד השאלון הזה?</h2>
       <p className="muted">
-        השאלון בנוי משישה עקרונות, ובכל עקרון שלוש שאלות. כל שאלה מתארת מצב קצר מהחיים ברשות, ואתם
-        בוחרים מבין ארבע רמות את מה שהיה קורה אצלכם במצב כזה, היום.
+        השאלון בנוי משישה עקרונות, ובכל עקרון שלוש שאלות. בכל שאלה בוחרים מבין ארבע רמות את התיאור
+        הקרוב ביותר למה שקורה אצלכם ברשות היום.
       </p>
       <p className="muted">
         אין תשובה נכונה. המטרה היא תמונת מצב כנה של הרשות, לא ציון. אם אין לכם מספיק מידע על נושא
@@ -73,10 +73,12 @@ export default function Home() {
   const [submitting, setSubmitting] = useState(false);
   const [openExamples, setOpenExamples] = useState({});
 
-  // Layout A (default): one principle per page = 6 pages.
-  // Layout B (?layout=b): two principles per page = 3 pages.
+  // Two principles per page = 3 pages.
+  // Version 1 (default): the exact questions, each with 4 answers.
+  // Version 2 (?v=2): the same, plus one scenario at the top of each principle.
   const router = useRouter();
-  const perPage = String(router.query.layout || "").toLowerCase() === "b" ? 2 : 1;
+  const withScenario = String(router.query.v || "") === "2";
+  const perPage = 2;
   const pages = [];
   for (let i = 0; i < CONTENT.principles.length; i += perPage) {
     pages.push(CONTENT.principles.slice(i, i + perPage));
@@ -212,24 +214,29 @@ export default function Home() {
                 <p>{pr.what}</p>
               </div>
 
+              {withScenario && pr.scenario && (
+                <div className="vignette scenario-box">
+                  <span className="scenario-label">תרחיש</span>
+                  {pr.scenario}
+                  <div className="scenario-q">{QUESTION} ענו על שלוש השאלות הבאות.</div>
+                </div>
+              )}
+
               {pr.mois.map((m, qi) => {
                 const current = answers[m.id] || {};
                 const showExample = openExamples[m.id] || !!current.text;
                 return (
                   <div className="card q-card" key={m.id}>
-                    <div className="q-head">
-                      <span className="q-num">שאלה {qi + 1}</span>
-                      <h2 className="q-title">{m.title}</h2>
-                    </div>
-                    <p className="q-brief">{m.brief || m.vignette}</p>
+                    <h2 className="q-text">
+                      <span className="q-num">שאלה {qi + 1}</span> {m.question || m.title}
+                    </h2>
                     <div className="level-grid">
-                      {(m.cards || m.options).map((txt, i) => {
+                      {(m.answers || m.options).map((txt, i) => {
                         const score = i + 1;
                         return (
                           <button
                             type="button"
                             key={i}
-                            title={m.options[i]}
                             className={"level-card" + (current.score === score ? ` selected s${score}` : "")}
                             onClick={() => setAnswer(m.id, { score, dontKnow: false })}
                           >
